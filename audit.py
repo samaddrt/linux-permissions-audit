@@ -136,6 +136,11 @@ def audit(root: Path) -> Report:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Audit Linux mode bits under one directory.")
+    parser.add_argument(
+        "--fail-on-findings",
+        action="store_true",
+        help="exit with status 1 when a complete audit reports findings",
+    )
     parser.add_argument("root", help="directory to inspect")
     args = parser.parse_args()
     if sys.platform != "linux":
@@ -145,7 +150,11 @@ def main() -> int:
 
     report = audit(Path(args.root))
     print(json.dumps(report.as_dict(), indent=2, sort_keys=True))
-    return 2 if report.errors else 0
+    if report.errors:
+        return 2
+    if args.fail_on_findings and report.findings:
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

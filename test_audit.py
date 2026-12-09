@@ -102,6 +102,17 @@ class AuditTest(unittest.TestCase):
         ])
         self.assertEqual(stat.S_IMODE(private_key.stat().st_mode), 0o002)
 
+    def test_fail_on_findings_is_opt_in_for_complete_audits(self):
+        clean = self.read_report("--fail-on-findings", str(self.root))
+        self.assertEqual(clean["findings"], [])
+        exposed = self.root / "shared.log"
+        exposed.touch()
+        exposed.chmod(0o666)
+        default = self.read_report(str(self.root))
+        gated = self.read_report("--fail-on-findings", str(self.root), status=1)
+        self.assertTrue(default["complete"])
+        self.assertEqual(gated, default)
+
     @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root can read the denied directory")
     def test_permission_denial_reports_incomplete_without_losing_other_findings(self):
         blocked = self.root / "blocked"
@@ -117,6 +128,8 @@ class AuditTest(unittest.TestCase):
         self.assertEqual(result["findings"], [
             {"mode": "0666", "path": "visible.txt", "rule": "world_writable_file"},
         ])
+        gated = self.read_report("--fail-on-findings", str(self.root), status=2)
+        self.assertEqual(gated, result)
 
 
 if __name__ == "__main__":
