@@ -113,6 +113,45 @@ class AuditTest(unittest.TestCase):
         self.assertTrue(default["complete"])
         self.assertEqual(gated, default)
 
+    def test_sensitive_name_adds_exact_basenames_to_the_default_policy(self):
+        nested = self.root / "nested"
+        nested.mkdir()
+        for path, mode in {
+            ".env": 0o0640,
+            "settings.ini": 0o0640,
+            "nested/client config.json": 0o0660,
+            "nested/settings.ini": 0o0600,
+            "nested/Settings.ini": 0o0644,
+            "nested/settings.ini.bak": 0o0644,
+        }.items():
+            file = self.root / path
+            file.touch()
+            file.chmod(mode)
+
+        default = self.read_report(str(self.root))
+        self.assertEqual(self.read_report("--sensitive-name", ".env", str(self.root)), default)
+        self.assertEqual([finding["path"] for finding in default["findings"]], [".env"])
+
+        configured = self.read_report(
+            "--sensitive-name", "settings.ini",
+            "--sensitive-name", "client config.json",
+            "--sensitive-name", "settings.ini",
+            str(self.root),
+        )
+        self.assertEqual(configured["extra_sensitive_names"], ["client config.json", "settings.ini"])
+        self.assertEqual(configured["findings"], [
+            {"mode": "0640", "path": ".env", "rule": "sensitive_file_group_or_other_access"},
+            {"mode": "0660", "path": "nested/client config.json", "rule": "sensitive_file_group_or_other_access"},
+            {"mode": "0640", "path": "settings.ini", "rule": "sensitive_file_group_or_other_access"},
+        ])
+
+    def test_sensitive_name_rejects_empty_names_and_paths(self):
+        for name in ("", ".", "..", "nested/settings.ini", "/etc/settings.ini", "settings.ini/"):
+            with self.subTest(name=name):
+                run = self.run_script("audit.py", "--sensitive-name", name, str(self.root), status=2)
+                self.assertEqual(run.stdout, "")
+                self.assertIn("single Linux basename", run.stderr)
+
     @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root can read the denied directory")
     def test_permission_denial_reports_incomplete_without_losing_other_findings(self):
         blocked = self.root / "blocked"

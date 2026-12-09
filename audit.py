@@ -11,7 +11,17 @@ import stat
 import sys
 
 
-SENSITIVE_NAMES = {".env", "id_ed25519", "id_rsa"}
+SENSITIVE_NAMES = frozenset({".env", "id_ed25519", "id_rsa"})
+
+
+def is_linux_basename(name: str) -> bool:
+    return name not in {"", ".", ".."} and "/" not in name and "\0" not in name
+
+
+def parse_sensitive_name(name: str) -> str:
+    if not is_linux_basename(name):
+        raise argparse.ArgumentTypeError("expected a single Linux basename")
+    return name
 
 
 @dataclass
@@ -19,6 +29,7 @@ class Report:
     findings: list[dict[str, str]] = field(default_factory=list)
     errors: list[dict[str, str]] = field(default_factory=list)
     skipped_symlinks: int = 0
+    sensitive_names: frozenset[str] = SENSITIVE_NAMES
 
     def add_finding(self, path: Path, mode: int, rule: str) -> None:
         self.findings.append({"path": str(path), "mode": f"{stat.S_IMODE(mode):04o}", "rule": rule})
@@ -29,7 +40,7 @@ class Report:
         if stat.S_ISREG(mode):
             if mode & stat.S_IWOTH:
                 self.add_finding(path, mode, "world_writable_file")
-            if path.name in SENSITIVE_NAMES and mode & 0o077:
+            if path.name in self.sensitive_names and mode & 0o077:
                 self.add_finding(path, mode, "sensitive_file_group_or_other_access")
 
     def record_error(self, path: Path, operation: str, error: OSError) -> None:
@@ -40,12 +51,16 @@ class Report:
         })
 
     def as_dict(self) -> dict[str, object]:
-        return {
+        result: dict[str, object] = {
             "complete": not self.errors,
             "findings": sorted(self.findings, key=lambda item: (item["path"], item["rule"])),
             "errors": sorted(self.errors, key=lambda item: (item["path"], item["operation"], item["errno"])),
             "skipped_symlinks": self.skipped_symlinks,
         }
+        extras = self.sensitive_names - SENSITIVE_NAMES
+        if extras:
+            result["extra_sensitive_names"] = sorted(extras)
+        return result
 
 
 def open_directory(path: str, dir_fd: int | None = None, *, metadata_only: bool = False) -> int:
@@ -113,8 +128,8 @@ def walk(root: int, report: Report) -> None:
             os.close(directory)
 
 
-def audit(root: Path) -> Report:
-    report = Report()
+def audit(root: Path, sensitive_names: frozenset[str] = SENSITIVE_NAMES) -> Report:
+    report = Report(sensitive_names=sensitive_names)
     root_path = Path(".")
     try:
         metadata = open_root(root)
@@ -141,6 +156,14 @@ def main() -> int:
         action="store_true",
         help="exit with status 1 when a complete audit reports findings",
     )
+    parser.add_argument(
+        "--sensitive-name",
+        action="append",
+        default=[],
+        type=parse_sensitive_name,
+        metavar="BASENAME",
+        help="add an exact name to the sensitive file policy (repeatable)",
+    )
     parser.add_argument("root", help="directory to inspect")
     args = parser.parse_args()
     if sys.platform != "linux":
@@ -148,7 +171,7 @@ def main() -> int:
     if not args.root:
         parser.error("a directory must be specified")
 
-    report = audit(Path(args.root))
+    report = audit(Path(args.root), SENSITIVE_NAMES.union(args.sensitive_name))
     print(json.dumps(report.as_dict(), indent=2, sort_keys=True))
     if report.errors:
         return 2
