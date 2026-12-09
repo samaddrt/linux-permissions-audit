@@ -12,6 +12,7 @@ import sys
 
 
 SENSITIVE_NAMES = frozenset({".env", "id_ed25519", "id_rsa"})
+WRITABLE_DIRECTORY = "world_writable_directory_without_sticky_bit"
 
 
 def is_linux_basename(name: str) -> bool:
@@ -24,6 +25,16 @@ def parse_sensitive_name(name: str) -> str:
     return name
 
 
+def rules_for_mode(name: str, mode: int, sensitive_names: frozenset[str]) -> Iterator[str]:
+    if stat.S_ISDIR(mode) and mode & stat.S_IWOTH and not (mode & stat.S_ISVTX):
+        yield WRITABLE_DIRECTORY
+    if stat.S_ISREG(mode):
+        if mode & stat.S_IWOTH:
+            yield "world_writable_file"
+        if name in sensitive_names and mode & 0o077:
+            yield "sensitive_file_group_or_other_access"
+
+
 @dataclass
 class Report:
     findings: list[dict[str, str]] = field(default_factory=list)
@@ -31,17 +42,9 @@ class Report:
     skipped_symlinks: int = 0
     sensitive_names: frozenset[str] = SENSITIVE_NAMES
 
-    def add_finding(self, path: Path, mode: int, rule: str) -> None:
-        self.findings.append({"path": str(path), "mode": f"{stat.S_IMODE(mode):04o}", "rule": rule})
-
     def record_mode(self, path: Path, mode: int) -> None:
-        if stat.S_ISDIR(mode) and mode & stat.S_IWOTH and not (mode & stat.S_ISVTX):
-            self.add_finding(path, mode, "world_writable_directory_without_sticky_bit")
-        if stat.S_ISREG(mode):
-            if mode & stat.S_IWOTH:
-                self.add_finding(path, mode, "world_writable_file")
-            if path.name in self.sensitive_names and mode & 0o077:
-                self.add_finding(path, mode, "sensitive_file_group_or_other_access")
+        for rule in rules_for_mode(path.name, mode, self.sensitive_names):
+            self.findings.append({"path": str(path), "mode": f"{stat.S_IMODE(mode):04o}", "rule": rule})
 
     def record_error(self, path: Path, operation: str, error: OSError) -> None:
         self.errors.append({
