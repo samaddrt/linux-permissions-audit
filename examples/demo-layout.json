@@ -1,0 +1,23 @@
+{
+  "directories": {
+    "keys": "0755",
+    "shared": "0777",
+    "tmp": "1777"
+  },
+  "empty_files": {
+    ".env": "0644",
+    "keys/id_ed25519": "0640",
+    "keys/id_rsa": "0600",
+    "settings.toml": "0644",
+    "shared/cache.log": "0666"
+  },
+  "symlinks": {
+    "link-to-shared": "shared"
+  },
+  "expected_findings": [
+    {"path": ".env", "mode": "0644", "rule": "sensitive_file_group_or_other_access"},
+    {"path": "keys/id_ed25519", "mode": "0640", "rule": "sensitive_file_group_or_other_access"},
+    {"path": "shared", "mode": "0777", "rule": "world_writable_directory_without_sticky_bit"},
+    {"path": "shared/cache.log", "mode": "0666", "rule": "world_writable_file"}
+  ]
+}
